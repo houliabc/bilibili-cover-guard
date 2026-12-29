@@ -74,7 +74,13 @@
 
 > **[GreasyFork 安装链接：B站封面治理（遮罩 + 人像屏蔽）](https://greasyfork.org/zh-CN/scripts/613533-b%E7%AB%99%E5%B0%81%E9%9D%A2%E6%B2%BB%E7%90%86-%E9%81%AE%E7%BD%A9-%E4%BA%BA%E5%83%8F%E5%B1%8F%E8%94%BD)**
 
-### 方式二：GitHub Raw
+### 方式二：ScriptCat 脚本猫
+
+ScriptCat（脚本猫）完全兼容油猴脚本，国内访问更快。安装 [ScriptCat](https://scriptcat.org/zh-CN) 扩展后点击：
+
+> **[ScriptCat 安装链接：B站封面治理（遮罩 + 人像屏蔽）](https://scriptcat.org/zh-CN/script-show-page/9908)**
+
+### 方式三：GitHub Raw
 
 安装 Tampermonkey 后点击：
 
