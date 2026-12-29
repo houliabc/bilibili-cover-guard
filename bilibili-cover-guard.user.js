@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         B站封面治理（遮罩 + 人像屏蔽）
+// @name         B站净化助手（封面遮罩 + 人像屏蔽）
 // @namespace    https://github.com/houliabc/bilibili-cover-guard
-// @version      4.1.0
-// @description  把不想看到的B站封面挡在点击之前：全局强模糊/去色（悬停解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
+// @version      4.1.1
+// @description  减少无意识刷B站：全局强模糊/去色封面（悬停解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
 // @author       houliabc
 // @license      MIT
 // @match        https://www.bilibili.com/*
@@ -22,6 +22,9 @@
 // ==/UserScript==
 
 /*
+ * v4.1.1：
+ *   - 更名为「B站净化助手（封面遮罩 + 人像屏蔽）」，同步更新悬浮按钮与面板标题文案。
+ *
  * v4.1.0 修复（基于 v4.0.0 合并版）：
  *   - 人脸检测前显式初始化 TensorFlow.js 后端：优先 webgl，失败自动回退 cpu；
  *     解决 WebGL 不可用时模型加载失败、只跑肤色检测导致漏掉人像封面的问题。
@@ -728,7 +731,7 @@
 
   function paintUI() {
     if (!ui) return;
-    ui.fab.textContent = `封面治理 · ${BLUR_LABEL[blurCfg.mode] || '?'} / ${FACE_LABEL[faceCfg.mode] || '?'} · 折${folded}`;
+    ui.fab.textContent = `净化助手 · ${BLUR_LABEL[blurCfg.mode] || '?'} / ${FACE_LABEL[faceCfg.mode] || '?'} · 折${folded}`;
     const stats = document.getElementById('bili-cover-guard-stats');
     if (stats) stats.textContent = `已检 ${checked} · 折叠 ${folded} · 跳过 ${skipped}`;
     const model = document.getElementById('bili-cover-guard-model');
@@ -743,7 +746,7 @@
     if (!ui) return;
     ui.panel.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:9px">' +
-        '<b style="font-size:13px;color:#fff">B站封面治理</b>' +
+        '<b style="font-size:13px;color:#fff">B站净化助手</b>' +
         '<span data-bili-guard="close" style="cursor:pointer;font-size:18px;line-height:1;color:#aaa">×</span>' +
       '</div>' +
       '<div style="color:#aaa;margin-bottom:5px">全局遮罩</div>' +
@@ -799,7 +802,7 @@
       panel.style.display = panelOpen ? 'block' : 'none';
       if (panelOpen) updatePanel();
     });
-    fab.title = '单击：打开封面治理面板　Shift+单击：编辑关键词黑名单';
+    fab.title = '单击：打开净化助手面板　Shift+单击：编辑关键词黑名单';
 
     panel.addEventListener('mousedown', (e) => e.stopPropagation());
     panel.addEventListener('click', (e) => {
