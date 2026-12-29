@@ -72,7 +72,7 @@
 
 先安装 [Tampermonkey](https://www.tampermonkey.net/)，然后点击：
 
-> **GreasyFork 安装链接：** 待发布后更新
+> **[GreasyFork 安装链接：B站封面治理（遮罩 + 人像屏蔽）](https://greasyfork.org/zh-CN/scripts/613533-b%E7%AB%99%E5%B0%81%E9%9D%A2%E6%B2%BB%E7%90%86-%E9%81%AE%E7%BD%A9-%E4%BA%BA%E5%83%8F%E5%B1%8F%E8%94%BD)**
 
 ### 方式二：GitHub Raw
 
