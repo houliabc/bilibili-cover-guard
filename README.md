@@ -84,7 +84,7 @@ ScriptCat（脚本猫）完全兼容油猴脚本，国内访问更快。安装 [
 
 安装 Tampermonkey 后点击：
 
-**[bilibili-cover-guard.user.js](https://raw.githubusercontent.com/houliabc/bilibili-cover-guard/main/bilibili-cover-guard.user.js)**
+**[bilibili-cover-guard.user.js](https://raw.githubusercontent.com/houliabc/bilibili-purify-assistant/main/bilibili-cover-guard.user.js)**
 
 打开 B 站首页或搜索页，右下角出现「净化助手」悬浮按钮即安装成功。
 
@@ -173,7 +173,7 @@ v4.1.0 的修复：
 ## 🗂️ 项目结构
 
 ```
-bilibili-cover-guard/
+bilibili-purify-assistant/
 ├── bilibili-cover-guard.user.js   # Tampermonkey 用户脚本（单文件）
 ├── README.md
 └── LICENSE
