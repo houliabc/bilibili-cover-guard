@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         B站净化助手（封面遮罩 + 人像屏蔽）
 // @namespace    https://github.com/houliabc/bilibili-cover-guard
-// @version      4.1.2
-// @description  减少无意识刷B站：全局强模糊/去色封面（悬停解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
+// @version      4.2.0
+// @description  减少无意识刷B站：全局强模糊/去色封面（双击解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
 // @author       houliabc
 // @license      MIT
 // @match        https://www.bilibili.com/*
@@ -22,6 +22,11 @@
 // ==/UserScript==
 
 /*
+ * v4.2.0：
+ *   - 全局遮罩「悬停解锁」改为「双击解锁」：悬停不再显示封面，单击拦截并提示，双击才临时显形，移开鼠标恢复模糊；
+ *     旧配置里的 hover 模式自动迁移为双击模式。
+ *   - 画面检测设为「关闭」时不再下载封面做空判定，也不再加载人脸模型，只保留全局遮罩和 UP/关键词过滤。
+ *
  * v4.1.2：
  *   - 视频进入全屏（原生全屏 / B站网页全屏）时自动隐藏悬浮按钮、控制面板和关键词弹窗，
  *     退出全屏后恢复，避免看视频时被脚本界面挡住。
@@ -52,7 +57,7 @@
   // ==================== 配置：全局遮罩 ====================
   const BLUR_KEY = 'biliCoverBlurCfg_v1';
   const BLUR_DEF = {
-    mode: 'hover',      // 'hover' 悬停解锁 | 'lock' 永久遮罩 | 'off' 关闭
+    mode: 'dblclick',   // 'dblclick' 双击解锁 | 'lock' 永久遮罩 | 'off' 关闭
     blur: 18,           // 模糊半径 px，想更狠调 24~30
     gray: 1,            // 去色强度 0~1
     dim: 0.8,           // 压暗 0~1
@@ -62,18 +67,20 @@
   const blurCfg = Object.assign({}, BLUR_DEF);
   try { Object.assign(blurCfg, JSON.parse(localStorage.getItem(BLUR_KEY) || '{}')); } catch (e) {}
   const saveBlur = () => { try { localStorage.setItem(BLUR_KEY, JSON.stringify(blurCfg)); } catch (e) {} };
+  // 旧版默认是悬停解锁；升级后统一改为双击解锁，避免旧配置把悬停行为带回来
+  if (blurCfg.mode === 'hover' || !['dblclick', 'lock', 'off'].includes(blurCfg.mode)) {
+    blurCfg.mode = 'dblclick';
+    saveBlur();
+  }
 
   // 用链接地址定位封面，而不是依赖 class 名——B站改版时 class 会变，href 不会
-  const IMG_SEL = [
-    'a[href*="/video/BV"] img',
-    'a[href*="/bangumi/"] img',
-    'a[href*="/cheese/"] img'
+  const IMG_LINK_SEL = [
+    'a[href*="/video/BV"]',
+    'a[href*="/bangumi/"]',
+    'a[href*="/cheese/"]'
   ];
-  const HOVER_SEL = [
-    'a[href*="/video/BV"]:hover img',
-    'a[href*="/bangumi/"]:hover img',
-    'a[href*="/cheese/"]:hover img'
-  ];
+  const IMG_SEL = IMG_LINK_SEL.map((s) => s + ' img');
+  const UNLOCK_SEL = IMG_LINK_SEL.map((s) => s + '[data-bili-dbl-unlocked="1"] img');
 
   const style = document.createElement('style');
   style.id = 'bili-cover-guard-style';
@@ -85,8 +92,8 @@
     if (blurCfg.mode !== 'off') {
       css += IMG_SEL.join(',') + `{filter:blur(${blurCfg.blur}px) grayscale(${blurCfg.gray}) brightness(${blurCfg.dim}) !important;` +
              `transition:filter .18s ease !important;}\n`;
-      if (blurCfg.mode === 'hover') {
-        css += HOVER_SEL.join(',') + '{filter:none !important;}\n';
+      if (blurCfg.mode === 'dblclick') {
+        css += UNLOCK_SEL.join(',') + '{filter:none !important;}\n';
       }
     }
 
@@ -533,6 +540,68 @@
     if (e.type === 'click') toast('已屏蔽，不可打开');
   }
 
+  // ===== 全局遮罩：双击解锁 =====
+  const DBL_WINDOW_MS = 380;
+  let dblPending = null;
+  let dblPendingTimer = 0;
+
+  function coverAnchorOf(target) {
+    if (!target || !target.closest) return null;
+    return target.closest(IMG_LINK_SEL.join(','));
+  }
+
+  function handleBlurClick(e) {
+    if (blurCfg.mode !== 'dblclick') return;
+    const anchor = coverAnchorOf(e.target);
+    if (!anchor) return;
+    if (anchor.dataset.biliDblUnlocked === '1') return;
+    // 被折叠的卡片交给遮罩自己处理（它本来就是双击还原）
+    if ((e.target.closest && e.target.closest('.bili-face-ov')) ||
+        (e.target.closest && e.target.closest('.bili-bface-locked'))) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+
+    const now = Date.now();
+    if (dblPending && dblPending.anchor === anchor && now - dblPending.at <= DBL_WINDOW_MS) {
+      if (dblPendingTimer) clearTimeout(dblPendingTimer);
+      dblPending = null;
+      dblPendingTimer = 0;
+      anchor.dataset.biliDblUnlocked = '1';
+      toast('已解锁封面，移开鼠标后恢复');
+      return;
+    }
+
+    if (dblPendingTimer) clearTimeout(dblPendingTimer);
+    dblPending = { anchor, at: now };
+    dblPendingTimer = setTimeout(() => {
+      if (dblPending && dblPending.anchor === anchor) toast('双击查看封面');
+      dblPending = null;
+      dblPendingTimer = 0;
+    }, DBL_WINDOW_MS);
+  }
+
+  function handleBlurDblclick(e) {
+    if (blurCfg.mode !== 'dblclick') return;
+    const anchor = coverAnchorOf(e.target);
+    if (!anchor) return;
+    if ((e.target.closest && e.target.closest('.bili-face-ov')) ||
+        (e.target.closest && e.target.closest('.bili-bface-locked'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  }
+
+  function handleBlurMouseOut(e) {
+    if (blurCfg.mode !== 'dblclick') return;
+    const anchor = e.target && e.target.closest ? e.target.closest('a[data-bili-dbl-unlocked="1"]') : null;
+    if (!anchor) return;
+    const to = e.relatedTarget;
+    if (to && anchor.contains(to)) return;
+    delete anchor.dataset.biliDblUnlocked;
+  }
+
   // ===== 遮罩 =====
   function paintMask(card, host, reason, kind) {
     if (!card || !host) return;
@@ -563,12 +632,15 @@
       }, true);
     });
 
-    // 双击：临时还原
+    // 双击：临时还原（同时解除全局模糊，避免还原后又被遮罩盖住）
     ov.addEventListener('dblclick', (e) => {
       e.preventDefault(); e.stopPropagation();
       if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      const coverA = coverAnchorOf(ov) ||
+        (card.matches && card.matches(IMG_LINK_SEL.join(',')) ? card : card.querySelector(IMG_LINK_SEL.join(',')));
       ov.remove();
       unlockCard(card);
+      if (coverA) coverA.dataset.biliDblUnlocked = '1';
       host.querySelectorAll('img').forEach((im) => { im.style.filter = ''; });
       host.querySelectorAll('[data-bface-hidden]').forEach((el) => {
         el.style.visibility = '';
@@ -661,6 +733,12 @@
       return;
     }
 
+    // 画面检测关闭时直接结束：不再下载封面 blob，也不跑空的人像判定
+    if (faceCfg.mode === 'off') {
+      anchor.dataset.bface = 'done';
+      return;
+    }
+
     if (anchor.dataset.bface === 'done') return;
     const url = img.currentSrc || img.src;
     if (!url || !/^https?:/i.test(url)) return;
@@ -750,9 +828,9 @@
   }
 
   // ==================== 统一 UI ====================
-  const BLUR_LABEL = { hover: '悬停解锁', lock: '永久遮罩', off: '已关闭' };
+  const BLUR_LABEL = { dblclick: '双击解锁', lock: '永久遮罩', off: '已关闭' };
   const FACE_LABEL = { both: '人脸+肤色', face: '仅人脸', skin: '仅肤色', off: '关闭' };
-  const BLUR_OPTIONS = [['hover', '悬停解锁'], ['lock', '永久遮罩'], ['off', '已关闭']];
+  const BLUR_OPTIONS = [['dblclick', '双击解锁'], ['lock', '永久遮罩'], ['off', '已关闭']];
   const FACE_OPTIONS = [['both', '人脸+肤色'], ['face', '仅人脸'], ['skin', '仅肤色'], ['off', '关闭']];
 
   let ui = null;
@@ -965,6 +1043,9 @@
 
     ['click', 'mousedown', 'auxclick', 'keydown'].forEach((ev) =>
       document.addEventListener(ev, guard, true));
+    document.addEventListener('click', handleBlurClick, true);
+    document.addEventListener('dblclick', handleBlurDblclick, true);
+    document.addEventListener('mouseout', handleBlurMouseOut, true);
 
     if (faceCfg.mode !== 'off' && (faceCfg.mode === 'both' || faceCfg.mode === 'face')) {
       ensureFace().catch(() => {});
