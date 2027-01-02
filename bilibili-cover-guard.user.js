@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站净化助手（封面遮罩 + 人像屏蔽）
 // @namespace    https://github.com/houliabc/bilibili-cover-guard
-// @version      4.2.0
+// @version      4.2.1
 // @description  减少无意识刷B站：全局强模糊/去色封面（双击解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
 // @author       houliabc
 // @license      MIT
@@ -22,6 +22,10 @@
 // ==/UserScript==
 
 /*
+ * v4.2.1：
+ *   - 「净化助手」悬浮按钮支持按住直接拖动（鼠标 / 触屏），松手后记住位置，
+ *     窗口缩放/全屏退出后自动保持贴边且不跑出视口；控制面板跟随按钮位置展开。
+ *
  * v4.2.0：
  *   - 全局遮罩「悬停解锁」改为「双击解锁」：悬停不再显示封面，单击拦截并提示，双击才临时显形，移开鼠标恢复模糊；
  *     旧配置里的 hover 模式自动迁移为双击模式。
@@ -789,6 +793,14 @@
     'html[' + FS_ATTR + '="1"] #bili-face-kwp { display: none !important; }';
   (document.head || document.documentElement).appendChild(fsStyle);
 
+  const uiStyle = document.createElement('style');
+  uiStyle.id = 'bili-cover-guard-ui-style';
+  uiStyle.textContent =
+    '#bili-cover-guard-fab { cursor: grab; touch-action: none; }' +
+    '#bili-cover-guard-fab.bili-fab-dragging { cursor: grabbing !important; opacity: 1 !important; }' +
+    'html.bili-fab-dragging, html.bili-fab-dragging * { user-select: none !important; -webkit-user-select: none !important; }';
+  (document.head || document.documentElement).appendChild(uiStyle);
+
   let inPlayerFullscreen = false;
 
   function isPlayerFullscreen() {
@@ -819,10 +831,12 @@
     inPlayerFullscreen = full;
     if (full) {
       document.documentElement.setAttribute(FS_ATTR, '1');
+      cancelFabDrag();
       panelOpen = false;
       if (ui) ui.panel.style.display = 'none';
     } else {
       document.documentElement.removeAttribute(FS_ATTR);
+      syncFabPosition();
       if (ui) paintUI();
     }
   }
@@ -835,6 +849,219 @@
 
   let ui = null;
   let panelOpen = false;
+
+  // ==================== 悬浮按钮拖动 ====================
+  const FAB_POS_KEY = 'biliCoverFabPos_v1';
+  const FAB_EDGE_MARGIN = 8;
+  const FAB_DRAG_PX = 4;
+  let fabDrag = null;
+  let fabDragSuppressClick = false;
+  let fabDragSuppressTimer = null;
+
+  function clampFabPosition(left, top, width, height) {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const maxLeft = Math.max(FAB_EDGE_MARGIN, vw - width - FAB_EDGE_MARGIN);
+    const maxTop = Math.max(FAB_EDGE_MARGIN, vh - height - FAB_EDGE_MARGIN);
+    return {
+      left: Math.round(Math.min(Math.max(FAB_EDGE_MARGIN, left), maxLeft)),
+      top: Math.round(Math.min(Math.max(FAB_EDGE_MARGIN, top), maxTop))
+    };
+  }
+
+  function readFabPosition() {
+    try {
+      const p = JSON.parse(localStorage.getItem(FAB_POS_KEY) || 'null');
+      if (!p || typeof p !== 'object') return null;
+      if (p.anchorX !== 'left' && p.anchorX !== 'right') return null;
+      if (p.anchorY !== 'top' && p.anchorY !== 'bottom') return null;
+      if (!Number.isFinite(p.offsetX) || p.offsetX < 0) return null;
+      if (!Number.isFinite(p.offsetY) || p.offsetY < 0) return null;
+      return p;
+    } catch (e) { return null; }
+  }
+
+  function writeFabPosition(left, top, width, height) {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const distLeft = Math.max(FAB_EDGE_MARGIN, Math.round(left));
+    const distRight = Math.max(FAB_EDGE_MARGIN, Math.round(vw - (left + width)));
+    const distTop = Math.max(FAB_EDGE_MARGIN, Math.round(top));
+    const distBottom = Math.max(FAB_EDGE_MARGIN, Math.round(vh - (top + height)));
+    try {
+      localStorage.setItem(FAB_POS_KEY, JSON.stringify({
+        anchorX: distLeft <= distRight ? 'left' : 'right',
+        offsetX: distLeft <= distRight ? distLeft : distRight,
+        anchorY: distTop <= distBottom ? 'top' : 'bottom',
+        offsetY: distTop <= distBottom ? distTop : distBottom
+      }));
+    } catch (e) {}
+  }
+
+  function applyFabPosition(pos) {
+    if (!ui || !pos) return;
+    const fab = ui.fab;
+    const rect = fab.getBoundingClientRect();
+    const width = rect.width || fab.offsetWidth || 120;
+    const height = rect.height || fab.offsetHeight || 28;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const rawLeft = pos.anchorX === 'right' ? vw - width - pos.offsetX : pos.offsetX;
+    const rawTop = pos.anchorY === 'bottom' ? vh - height - pos.offsetY : pos.offsetY;
+    const c = clampFabPosition(rawLeft, rawTop, width, height);
+    fab.style.left = c.left + 'px';
+    fab.style.top = c.top + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+  }
+
+  function syncFabPosition() {
+    if (!ui) return;
+    const pos = readFabPosition();
+    if (pos) {
+      applyFabPosition(pos);
+    } else {
+      ui.fab.style.left = '';
+      ui.fab.style.top = '';
+      ui.fab.style.right = '16px';
+      ui.fab.style.bottom = '16px';
+    }
+    positionPanel();
+  }
+
+  function positionPanel() {
+    if (!ui || !panelOpen) return;
+    const fab = ui.fab;
+    const panel = ui.panel;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const fr = fab.getBoundingClientRect();
+    if (!vw || !vh || !fr.width) return;
+    const margin = 8;
+    const gap = 8;
+    panel.style.maxHeight = Math.max(120, vh - margin * 2) + 'px';
+    panel.style.overflowY = 'auto';
+    const pw = panel.offsetWidth || 322;
+    const ph = panel.offsetHeight || 220;
+    let left = fr.right - pw;
+    const maxLeft = Math.max(margin, vw - pw - margin);
+    left = Math.min(Math.max(margin, left), maxLeft);
+    let top;
+    const spaceAbove = fr.top - gap - margin;
+    const spaceBelow = vh - fr.bottom - gap - margin;
+    if (spaceAbove >= ph || spaceAbove >= spaceBelow) {
+      top = fr.top - gap - ph;
+    } else {
+      top = fr.bottom + gap;
+    }
+    top = Math.min(Math.max(margin, top), Math.max(margin, vh - margin - ph));
+    panel.style.left = Math.round(left) + 'px';
+    panel.style.top = Math.round(top) + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+  }
+
+  function cleanupFabDrag() {
+    if (!fabDrag) return;
+    const id = fabDrag.pointerId;
+    fabDrag = null;
+    const fab = ui && ui.fab;
+    if (fab) {
+      fab.classList.remove('bili-fab-dragging');
+      try {
+        if (typeof fab.releasePointerCapture === 'function' && id !== undefined) fab.releasePointerCapture(id);
+      } catch (e) {}
+    }
+    document.documentElement.classList.remove('bili-fab-dragging');
+    document.removeEventListener('pointermove', onFabPointerMove, true);
+    document.removeEventListener('pointerup', onFabPointerUp, true);
+    document.removeEventListener('pointercancel', onFabPointerCancel, true);
+    window.removeEventListener('blur', onFabPointerCancel);
+  }
+
+  function onFabPointerDown(e) {
+    if (!ui) return;
+    if (e && e.shiftKey) return;
+    const isTouch = e && e.pointerType === 'touch';
+    if (e && typeof e.button === 'number' && e.button !== 0 && !isTouch) return;
+    clearTimeout(fabDragSuppressTimer);
+    fabDragSuppressClick = false;
+    if (fabDrag) cleanupFabDrag();
+    const fab = ui.fab;
+    const rect = fab.getBoundingClientRect();
+    fabDrag = {
+      pointerId: e ? e.pointerId : undefined,
+      startX: Number(e && e.clientX) || 0,
+      startY: Number(e && e.clientY) || 0,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width || fab.offsetWidth || 120,
+      height: rect.height || fab.offsetHeight || 28,
+      dragging: false,
+      lastLeft: rect.left,
+      lastTop: rect.top
+    };
+    document.addEventListener('pointermove', onFabPointerMove, true);
+    document.addEventListener('pointerup', onFabPointerUp, true);
+    document.addEventListener('pointercancel', onFabPointerCancel, true);
+    window.addEventListener('blur', onFabPointerCancel);
+    try {
+      if (typeof fab.setPointerCapture === 'function' && fabDrag.pointerId !== undefined) fab.setPointerCapture(fabDrag.pointerId);
+    } catch (err) {}
+  }
+
+  function onFabPointerMove(e) {
+    if (!fabDrag) return;
+    if (fabDrag.pointerId !== undefined && e && e.pointerId !== undefined && e.pointerId !== fabDrag.pointerId) return;
+    const dx = (Number(e && e.clientX) || 0) - fabDrag.startX;
+    const dy = (Number(e && e.clientY) || 0) - fabDrag.startY;
+    const fab = ui && ui.fab;
+    if (!fab) return;
+    if (!fabDrag.dragging) {
+      if (Math.hypot(dx, dy) < FAB_DRAG_PX) return;
+      fabDrag.dragging = true;
+      fab.classList.add('bili-fab-dragging');
+      document.documentElement.classList.add('bili-fab-dragging');
+      fab.style.opacity = '1';
+    }
+    if (e && e.cancelable && typeof e.preventDefault === 'function') e.preventDefault();
+    const c = clampFabPosition(fabDrag.left + dx, fabDrag.top + dy, fabDrag.width, fabDrag.height);
+    fabDrag.lastLeft = c.left;
+    fabDrag.lastTop = c.top;
+    fab.style.left = c.left + 'px';
+    fab.style.top = c.top + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+    positionPanel();
+  }
+
+  function onFabPointerUp(e) {
+    if (!fabDrag) return;
+    if (fabDrag.pointerId !== undefined && e && e.pointerId !== undefined && e.pointerId !== fabDrag.pointerId) return;
+    const d = fabDrag;
+    cleanupFabDrag();
+    if (d.dragging) {
+      writeFabPosition(d.lastLeft, d.lastTop, d.width, d.height);
+      fabDragSuppressClick = true;
+      clearTimeout(fabDragSuppressTimer);
+      fabDragSuppressTimer = setTimeout(() => { fabDragSuppressClick = false; }, 80);
+      positionPanel();
+    }
+  }
+
+  function onFabPointerCancel() {
+    if (!fabDrag) return;
+    const wasDragging = fabDrag.dragging;
+    cleanupFabDrag();
+    if (wasDragging) syncFabPosition();
+  }
+
+  function cancelFabDrag() {
+    if (!fabDrag) return;
+    const wasDragging = fabDrag.dragging;
+    cleanupFabDrag();
+    if (wasDragging) syncFabPosition();
+  }
 
   function optionButtons(action, options, current) {
     return options.map(([val, label]) => {
@@ -922,17 +1149,23 @@
       'box-shadow:0 10px 32px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.12);' +
       'font:12px/1.55 -apple-system,"Microsoft YaHei",sans-serif;backdrop-filter:blur(8px);';
 
-    fab.addEventListener('mouseenter', () => { fab.style.opacity = '1'; });
-    fab.addEventListener('mouseleave', () => { fab.style.opacity = '.62'; });
+    fab.addEventListener('mouseenter', () => { if (!fabDrag || !fabDrag.dragging) fab.style.opacity = '1'; });
+    fab.addEventListener('mouseleave', () => { if (!fabDrag || !fabDrag.dragging) fab.style.opacity = '.62'; });
+    fab.addEventListener('pointerdown', onFabPointerDown);
     fab.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (fabDragSuppressClick) {
+        fabDragSuppressClick = false;
+        clearTimeout(fabDragSuppressTimer);
+        return;
+      }
       if (e.shiftKey) { panelOpen = false; panel.style.display = 'none'; openKeywordPanel(); return; }
       panelOpen = !panelOpen;
       panel.style.display = panelOpen ? 'block' : 'none';
-      if (panelOpen) updatePanel();
+      if (panelOpen) { updatePanel(); positionPanel(); }
     });
-    fab.title = '单击：打开净化助手面板　Shift+单击：编辑关键词黑名单';
+    fab.title = '按住拖动：移动悬浮条　单击：打开净化助手面板　Shift+单击：编辑关键词黑名单';
 
     panel.addEventListener('mousedown', (e) => e.stopPropagation());
     panel.addEventListener('click', (e) => {
@@ -969,6 +1202,7 @@
     document.body.appendChild(fab);
     document.body.appendChild(panel);
     ui = { fab, panel };
+    syncFabPosition();
     paintUI();
   }
 
@@ -1032,7 +1266,7 @@
     syncFullscreenUI();
     document.addEventListener('fullscreenchange', syncFullscreenUI, true);
     document.addEventListener('webkitfullscreenchange', syncFullscreenUI, true);
-    window.addEventListener('resize', syncFullscreenUI, { passive: true });
+    window.addEventListener('resize', () => { syncFullscreenUI(); syncFabPosition(); }, { passive: true });
     setInterval(syncFullscreenUI, 250);
     const mo = new MutationObserver(() => {
       if (boot._t) return;
