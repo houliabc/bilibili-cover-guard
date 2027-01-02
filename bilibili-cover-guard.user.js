@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站净化助手（封面遮罩 + 人像屏蔽）
 // @namespace    https://github.com/houliabc/bilibili-cover-guard
-// @version      4.1.1
+// @version      4.1.2
 // @description  减少无意识刷B站：全局强模糊/去色封面（悬停解锁/永久遮罩/关闭），叠加人脸+肤色检测、UP主黑名单、标题关键词正则与学习类白名单；命中即折叠并锁死点击。纯本地运行，无账号、无上报。
 // @author       houliabc
 // @license      MIT
@@ -22,6 +22,10 @@
 // ==/UserScript==
 
 /*
+ * v4.1.2：
+ *   - 视频进入全屏（原生全屏 / B站网页全屏）时自动隐藏悬浮按钮、控制面板和关键词弹窗，
+ *     退出全屏后恢复，避免看视频时被脚本界面挡住。
+ *
  * v4.1.1：
  *   - 更名为「B站净化助手（封面遮罩 + 人像屏蔽）」，同步更新悬浮按钮与面板标题文案。
  *
@@ -697,6 +701,54 @@
     });
   }
 
+  // ==================== 全屏隐藏脚本界面 ====================
+  const FS_ATTR = 'data-bili-guard-fs';
+  const fsStyle = document.createElement('style');
+  fsStyle.id = 'bili-cover-guard-fs-style';
+  fsStyle.textContent =
+    'html[' + FS_ATTR + '="1"] #bili-cover-guard-fab,' +
+    'html[' + FS_ATTR + '="1"] #bili-cover-guard-panel,' +
+    'html[' + FS_ATTR + '="1"] #bili-face-kwp { display: none !important; }';
+  (document.head || document.documentElement).appendChild(fsStyle);
+
+  let inPlayerFullscreen = false;
+
+  function isPlayerFullscreen() {
+    // 1) 浏览器原生全屏（Fullscreen API：播放器或页面 requestFullscreen）
+    if (document.fullscreenElement || document.webkitFullscreenElement ||
+        document.mozFullScreenElement || document.msFullscreenElement) {
+      return true;
+    }
+    // 2) B站「网页全屏」/网页播放器全屏：播放器容器铺满整个视口（不是普通宽屏/剧场模式）
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!vw || !vh) return false;
+    const players = document.querySelectorAll(
+      '.bpx-player-container, #bilibili-player, .bilibili-player-video-wrap'
+    );
+    for (const el of players) {
+      const r = el.getBoundingClientRect();
+      if (r.top <= 8 && r.left <= 8 && r.width >= vw * 0.92 && r.height >= vh * 0.9) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function syncFullscreenUI() {
+    const full = isPlayerFullscreen();
+    if (full === inPlayerFullscreen) return;
+    inPlayerFullscreen = full;
+    if (full) {
+      document.documentElement.setAttribute(FS_ATTR, '1');
+      panelOpen = false;
+      if (ui) ui.panel.style.display = 'none';
+    } else {
+      document.documentElement.removeAttribute(FS_ATTR);
+      if (ui) paintUI();
+    }
+  }
+
   // ==================== 统一 UI ====================
   const BLUR_LABEL = { hover: '悬停解锁', lock: '永久遮罩', off: '已关闭' };
   const FACE_LABEL = { both: '人脸+肤色', face: '仅人脸', skin: '仅肤色', off: '关闭' };
@@ -899,9 +951,14 @@
     ensureUI();
     scan();
     syncUI();
+    syncFullscreenUI();
+    document.addEventListener('fullscreenchange', syncFullscreenUI, true);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenUI, true);
+    window.addEventListener('resize', syncFullscreenUI, { passive: true });
+    setInterval(syncFullscreenUI, 250);
     const mo = new MutationObserver(() => {
       if (boot._t) return;
-      boot._t = setTimeout(() => { boot._t = null; scan(); }, 400);
+      boot._t = setTimeout(() => { boot._t = null; scan(); syncFullscreenUI(); }, 400);
     });
     mo.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('scroll', () => { scan(); }, { passive: true });
